@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 from datetime import datetime, timedelta
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command
@@ -7,10 +8,15 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 import pandas as pd
 from ta.trend import MACD, EMAIndicator
 from ta.momentum import RSIIndicator
+from otcharts import Client
 
 # ================== الإعدادات ==================
 BOT_TOKEN = "ضع_توكن_البوت_هنا"
 ADMIN_ID = 123456789  # آيديك
+
+# مفتاح OTCharts (ضعه هنا أو في متغير بيئة OTCHARTS_API_KEY)
+os.environ["OTCHARTS_API_KEY"] = "ضع_مفتاح_OTCharts_هنا"
+otc_client = Client()
 
 SYMBOLS = [
     "EURUSD_otc", "GBPJPY_otc", "USDJPY_otc",
@@ -21,6 +27,7 @@ MACD_FAST, MACD_SLOW, MACD_SIGNAL = 5, 13, 5
 EMA_PERIOD = 9
 RSI_PERIOD = 7
 CANDLE_LOOKBACK = 5
+TIMEFRAME = 60  # شموع بالثواني (مثلاً 60 = دقيقة)
 
 MAX_SIGNALS_PER_HOUR = 10
 COOLDOWN_MINUTES = 3
@@ -35,20 +42,24 @@ bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
 def get_candles(symbol: str, limit: int = 80) -> pd.DataFrame:
-    """استبدل هذه الدالة بمصدر بيانات حقيقي"""
-    import numpy as np
-    np.random.seed(hash(symbol + str(datetime.now().minute)) % 99999)
-    base = 1.08 if "USD" in symbol else 145
-    prices = base + np.cumsum(np.random.randn(limit) * 0.00012)
-    return pd.DataFrame({
-        "open": prices,
-        "high": prices + np.abs(np.random.randn(limit) * 0.00018),
-        "low": prices - np.abs(np.random.randn(limit) * 0.00018),
-        "close": prices + np.random.randn(limit) * 0.00006,
-    })
+    """جلب شموع حقيقية من OTCharts"""
+    try:
+        bars = otc_client.candles("otc", symbol, tf=TIMEFRAME, limit=limit)
+        if not bars:
+            return pd.DataFrame()
+        df = pd.DataFrame([{
+            "open": b.open,
+            "high": b.high,
+            "low": b.low,
+            "close": b.close,
+        } for b in bars])
+        return df
+    except Exception as e:
+        logging.error(f"Error fetching {symbol}: {e}")
+        return pd.DataFrame()
 
 def analyze(df: pd.DataFrame) -> dict | None:
-    if len(df) < 50:
+    if df.empty or len(df) < 50:
         return None
 
     macd = MACD(df["close"], MACD_SLOW, MACD_FAST, MACD_SIGNAL)
@@ -130,7 +141,7 @@ async def monitor():
 @dp.message(Command("start"))
 async def start(message: types.Message):
     await message.answer(
-        "بوت إشارات OTC جاهز.\nيراقب عدة أزواج ويرسل الإشارات تلقائيًا.",
+        "بوت إشارات OTC جاهز (بيانات حقيقية).\nيراقب عدة أزواج ويرسل الإشارات تلقائيًا.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="📊 الإحصائيات", callback_data="stats")],
             [InlineKeyboardButton(text="⏹ إيقاف/تشغيل", callback_data="toggle")]
